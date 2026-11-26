@@ -17,14 +17,25 @@
 
 package utils
 
-import "os"
+import (
+	"io/fs"
+	"os"
+)
 
 func PathExistsAndIsDir(path string) bool {
 	info, err := os.Stat(path)
 
-	if err != nil || !info.IsDir() {
-		return false
-	}
+	return err == nil && info.IsDir()
+}
 
-	return true
+func PathExistsAndIsDirFS(fsys fs.FS, path string) bool {
+	info, err := fs.Stat(fsys, path)
+
+	return err == nil && info.IsDir()
+}
+
+func PathExistsAndIsFileFS(fsys fs.FS, path string) bool {
+	info, err := fs.Stat(fsys, path)
+
+	return err == nil && !info.IsDir()
 }

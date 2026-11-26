@@ -19,6 +19,7 @@ package handlers
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/Chris-Greaves/stencil/action"
@@ -169,7 +170,13 @@ func (h *UseHandler) Handle(args []string) error {
 		fmt.Printf("Output Path: %s\n", outputPath)
 	}
 
-	proc, err := processor.NewProcessor(templatePath, outputPath)
+	tmplFS := os.DirFS(templatePath)
+	LoadConfig, err := processor.LoadConfigFromTemplate(tmplFS)
+	if err != nil {
+		return err
+	}
+
+	proc, err := processor.NewProcessor(tmplFS, LoadConfig, outputPath)
 	if err != nil {
 		return err
 	}

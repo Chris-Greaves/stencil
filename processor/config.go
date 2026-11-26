@@ -20,10 +20,11 @@ package processor
 import (
 	"encoding/json"
 	"errors"
-	"os"
+	"io/fs"
 	"path/filepath"
 	"strings"
 
+	"github.com/Chris-Greaves/stencil/utils"
 	"sigs.k8s.io/yaml"
 )
 
@@ -55,16 +56,19 @@ type ConfigPrompt struct {
 	Required    bool     `yaml:"required"`
 }
 
-// loadConfig loads the stencil configuration from the specified path
-func loadConfig(path string) (Config, error) {
+func LoadConfigFromTemplate(tmpl fs.FS) (Config, error) {
 	var config Config
-
-	data, err := os.ReadFile(path)
+	configFilePath, err := getConfigFilePath(tmpl)
 	if err != nil {
 		return config, err
 	}
 
-	fileExtension := strings.ToLower(filepath.Ext(path))
+	data, err := fs.ReadFile(tmpl, configFilePath)
+	if err != nil {
+		return config, err
+	}
+
+	fileExtension := strings.ToLower(filepath.Ext(configFilePath))
 	switch fileExtension {
 	case ".yaml", ".yml":
 		err = yaml.Unmarshal(data, &config)
@@ -75,4 +79,26 @@ func loadConfig(path string) (Config, error) {
 	}
 
 	return config, ErrConfigFileExtensionInvalid
+}
+
+// Parse Stencil Config
+func getConfigFilePath(tmpl fs.FS) (string, error) {
+	var configDir = "./.stencil"
+	if !utils.PathExistsAndIsDirFS(tmpl, configDir) {
+		return "", errors.New("stencil configuration folder not found at path: " + configDir)
+	}
+
+	if utils.PathExistsAndIsFileFS(tmpl, configDir+"/config.yaml") {
+		return configDir + "/config.yaml", nil
+	}
+
+	if utils.PathExistsAndIsFileFS(tmpl, configDir+"/config.yml") {
+		return configDir + "/config.yml", nil
+	}
+
+	if utils.PathExistsAndIsFileFS(tmpl, configDir+"/config.json") {
+		return configDir + "/config.json", nil
+	}
+
+	return "", errors.New("no stencil config files found in: " + configDir)
 }

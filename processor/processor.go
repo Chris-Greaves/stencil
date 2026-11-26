@@ -25,73 +25,25 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/Chris-Greaves/stencil/utils"
 	"github.com/charmbracelet/huh"
 )
 
 type Processor struct {
-	templatePath string
-	outputPath   string
-	cfg          Config
-	values       map[string]interface{}
+	templateFS fs.FS
+	outputPath string
+	cfg        Config
+	values     map[string]interface{}
 }
 
-func NewProcessor(templatePath string, outputPath string) (Processor, error) {
+func NewProcessor(tmplFS fs.FS, cfg Config, outputPath string) (Processor, error) {
 	var p = Processor{
-		templatePath: templatePath,
-		outputPath:   outputPath,
-		values:       make(map[string]interface{}),
-	}
-
-	err := p.parseStencilConfigFolder()
-	if err != nil {
-		return p, err
+		templateFS: tmplFS,
+		outputPath: outputPath,
+		cfg:        cfg,
+		values:     make(map[string]interface{}),
 	}
 
 	return p, nil
-}
-
-// Parse Stencil Config
-func (p *Processor) parseStencilConfigFolder() error {
-	var configDir = filepath.Join(p.templatePath, ".stencil")
-	if !utils.PathExistsAndIsDir(configDir) {
-		return errors.New("stencil configuration folder not found at path: " + configDir)
-	}
-
-	cfgLoaded := false
-	err := filepath.WalkDir(configDir, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-
-		if !d.IsDir() {
-			if filepath.Base(path) == "config.yaml" || filepath.Base(path) == "config.yml" || filepath.Base(path) == "config.json" {
-				if cfgLoaded {
-					return errors.New("multiple stencil configuration files found in: " + configDir)
-				}
-				config, err := loadConfig(path)
-				if err != nil {
-					return err
-				}
-				p.cfg = config
-				cfgLoaded = true
-				return nil
-			}
-		}
-
-		// TODO: Add logic for scripts
-
-		return nil
-	})
-	if err != nil {
-		return err
-	}
-
-	if !cfgLoaded {
-		return errors.New("no stencil config files found in: " + configDir)
-	}
-
-	return nil
 }
 
 func (p *Processor) DumpConfig() string {
@@ -139,65 +91,62 @@ func (p *Processor) DumpValues() string {
 
 // Execute Template
 func (p *Processor) ExecuteTemplate(debug bool) error {
-	return filepath.WalkDir(p.templatePath, func(path string, d fs.DirEntry, err error) (retErr error) {
+	return fs.WalkDir(p.templateFS, ".", func(path string, d fs.DirEntry, err error) (retErr error) {
 		if debug {
-			fmt.Printf("processing path: %s, rel path: %s\n", path, strings.TrimPrefix(path, p.templatePath))
+			fmt.Printf("processing path: %s\n", path)
+		}
+		if err != nil {
+			return errors.Join(errors.New("error while walking into the directory"), err)
 		}
 
-		if path == p.templatePath {
+		if path == "/" || path == "." {
 			// Just ignore and return nil, as there is nothing to do and we want to continue walking
 			if debug {
 				fmt.Println("skipping root path")
 			}
 			return nil
 		}
-		if strings.Contains(strings.TrimPrefix(path, p.templatePath), ".stencil") {
+		if strings.Contains(path, ".stencil") && d.IsDir() {
 			// Skip the .stencil config folder and all its contents
 			if debug {
 				fmt.Println("skipping .stencil directory")
 			}
 			return filepath.SkipDir
 		}
-		if err != nil {
-			return errors.Join(errors.New("error while walking into the directory"), err)
-		}
 
 		if debug {
 			fmt.Printf("processing path: %s\n", path)
 		}
 
-		targetPath := getTargetPath(p.outputPath, p.templatePath, path)
-		if debug {
-			fmt.Printf("target path: %s\n", targetPath)
+		parsedPath, err := parseTemplateString(path, p.values)
+		if err != nil {
+			return errors.Join(fmt.Errorf("error while parsing template string for path %v", path), err)
 		}
 
-		parsedTargetPath, err := parseTemplateString(targetPath, p.values)
-		if err != nil {
-			return errors.Join(fmt.Errorf("error while parsing template string for path %v", targetPath), err)
-		}
+		targetFullPath := filepath.Join(p.outputPath, parsedPath)
 
 		if d.IsDir() {
-			err = os.MkdirAll(parsedTargetPath, os.ModePerm)
+			err = os.MkdirAll(targetFullPath, os.ModePerm)
 			if err != nil {
-				return errors.Join(fmt.Errorf("error creating directory at %v", parsedTargetPath), err)
+				return errors.Join(fmt.Errorf("error creating directory at %v", targetFullPath), err)
 			}
 		} else {
 			// Open the file to write the contents into.
-			destinationFile, err := os.OpenFile(parsedTargetPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.ModePerm)
+			destinationFile, err := os.OpenFile(targetFullPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, os.ModePerm)
 			if err != nil {
-				return errors.Join(fmt.Errorf("error creating file at %v", parsedTargetPath), err)
+				return errors.Join(fmt.Errorf("error creating file at %v", targetFullPath), err)
 			}
 			defer func() { // Putting the close in a deferred function to appease the linter
-				retErr = errors.Join(destinationFile.Close())
+				retErr = errors.Join(retErr, destinationFile.Close())
 			}()
 
-			err = parseTemplateFile(path, p.values, destinationFile)
+			err = parseTemplateFileFS(p.templateFS, path, p.values, destinationFile)
 			if err != nil {
 				return errors.Join(fmt.Errorf("error while parsing template file for path %v", path), err)
 			}
 		}
 
-		fmt.Printf("%s -> %s\n", path, parsedTargetPath)
+		fmt.Printf("%s -> %s\n", path, targetFullPath)
 		return nil
 	})
 }

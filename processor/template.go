@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"text/template"
@@ -49,6 +50,20 @@ func parseTemplateFile(path string, values map[string]interface{}, wr io.Writer)
 	_, filename := filepath.Split(path)
 	var engine = template.New(filename) // Name template after the filename
 	tmpl, err := engine.ParseFiles(path)
+	if err != nil {
+		return err
+	}
+	err = tmpl.Execute(wr, values)
+	if err != nil {
+		return errors.Join(fmt.Errorf("error executing template for file '%v'", path), err)
+	}
+	return nil
+}
+
+func parseTemplateFileFS(fsys fs.FS, path string, values map[string]interface{}, wr io.Writer) error {
+	_, filename := filepath.Split(path)
+	var engine = template.New(filename) // Name template after the filename
+	tmpl, err := engine.ParseFS(fsys, path)
 	if err != nil {
 		return err
 	}
